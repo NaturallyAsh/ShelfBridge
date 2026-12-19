@@ -9,6 +9,23 @@ import logger from './logger.js';
 
 // Remove the global semaphore, make it per-instance
 
+// Shelves a book leaves for "Currently Reading" once its progress syncs,
+// besides Want to Read (1): Read (a re-read), Paused, Did Not Finish.
+const REOPENED_ON_PROGRESS = new Set([3, 4, 5]);
+// At or past this, a reopened shelf is left alone. Finished books normally
+// never reach updateReadingProgress, but expired delayed-update sessions
+// do (the sync manager calls those finished at 95%), and a finished book
+// must not be bounced back to Currently Reading.
+const REOPEN_BELOW_PERCENT = 95;
+
+function shouldMoveToCurrentlyReading(statusId, progressPercentage) {
+  if (statusId === 1) return true;
+  return (
+    REOPENED_ON_PROGRESS.has(statusId) &&
+    Number(progressPercentage) < REOPEN_BELOW_PERCENT
+  );
+}
+
 export class HardcoverClient {
   constructor(token, semaphoreConcurrency = 1, rateLimitPerMinute = 55) {
     // Normalize token by stripping "Bearer" prefix if present
@@ -261,14 +278,20 @@ export class HardcoverClient {
     let currentStatusId = progressInfo?.user_book?.status_id || null;
     let statusWasUpdated = false;
 
-    // If book is in "Want to Read" status, update to "Currently Reading"
-    // Status IDs: 1 = Want to Read, 2 = Currently Reading, 3 = Read (Completed)
-    if (currentStatusId === 1) {
+    // A book whose progress is moving is being read, so it belongs on
+    // "Currently Reading" whatever shelf it sat on. Upstream only moves
+    // "Want to Read"; this fork also moves re-reads (Read), Paused and
+    // Did Not Finish books, which otherwise get a fresh read with live
+    // progress while staying off the Currently Reading shelf. Ignored (6)
+    // stays put: the user chose that. See shouldMoveToCurrentlyReading.
+    // Status IDs: 1 Want to Read, 2 Currently Reading, 3 Read, 4 Paused,
+    // 5 Did Not Finish, 6 Ignored.
+    if (shouldMoveToCurrentlyReading(currentStatusId, progressPercentage)) {
       logger.info(
-        'Book status is "Want to Read", updating to "Currently Reading" (status_id: 2)',
+        `Book status is ${currentStatusId}, updating to "Currently Reading" (status_id: 2)`,
         {
           userBookId,
-          currentStatus: 1,
+          currentStatus: currentStatusId,
           newStatus: 2,
         },
       );

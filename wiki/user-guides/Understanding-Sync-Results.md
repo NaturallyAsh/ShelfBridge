@@ -117,7 +117,8 @@ ShelfBridge automatically manages book statuses in Hardcover:
 **When status updates occur:**
 
 - **Want to Read → Currently Reading**: When syncing progress for books in "Want to Read"
-- **No change**: Books already in "Currently Reading" or "Read" stay unchanged
+- **Read / Paused / Did Not Finish → Currently Reading** (this fork): When their progress changes and they are under 95% done, e.g. a re-read
+- **No change**: Books already in "Currently Reading", "Ignored" ones, and books 95% or more done stay unchanged
 - **Before progress sync**: Status is updated first, then progress is synced
 
 **Log messages you'll see:**

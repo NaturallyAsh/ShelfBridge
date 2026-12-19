@@ -227,58 +227,100 @@ describe('HardcoverClient - Want to Read Status Update', () => {
       );
     });
 
-    it('should NOT update status when already Read/Completed (3)', async () => {
+    // Fork behavior: a re-read (Read), Paused or Did Not Finish book with
+    // live progress moves to Currently Reading, like Want to Read does.
+    for (const [statusId, label] of [
+      [3, 'Read (a re-read)'],
+      [4, 'Paused'],
+      [5, 'Did Not Finish'],
+    ]) {
+      it(`should move ${label} (${statusId}) to Currently Reading`, async () => {
+        let currentStatus = statusId;
+        const client = new HardcoverClient(mockToken);
+
+        client.getBookCurrentProgress = mock.fn(async () => ({
+          has_progress: true,
+          latest_read: {
+            id: mockReadId,
+            progress_pages: 10,
+            edition: { id: mockEditionId, pages: 200 },
+          },
+          user_book: { id: mockUserBookId, status_id: currentStatus },
+        }));
+        client.updateBookStatus = mock.fn(async (userBookId, newStatus) => {
+          currentStatus = newStatus;
+          return { id: userBookId, status_id: newStatus };
+        });
+        client._shouldCreateNewReadingSession = mock.fn(() => ({
+          createNew: false,
+          isRegression: false,
+        }));
+        client._executeQuery = mock.fn(async () => ({
+          update_user_book_read: {
+            user_book_read: {
+              id: mockReadId,
+              progress_pages: mockCurrentProgress,
+            },
+          },
+        }));
+
+        const result = await client.updateReadingProgress(
+          mockUserBookId,
+          mockCurrentProgress,
+          mockProgressPercentage,
+          mockEditionId,
+          false,
+          '2024-01-01',
+        );
+
+        assert.deepStrictEqual(
+          client.updateBookStatus.mock.calls[0].arguments,
+          [mockUserBookId, 2],
+        );
+        assert.deepStrictEqual(result._statusInfo, {
+          currentStatusId: 2,
+          statusWasUpdated: true,
+        });
+      });
+    }
+
+    it('should leave a Read book alone once it is 95% or more done', async () => {
       const client = new HardcoverClient(mockToken);
 
-      // Mock book with Read status
       client.getBookCurrentProgress = mock.fn(async () => ({
         has_progress: true,
         latest_read: {
           id: mockReadId,
-          progress_pages: 200,
+          progress_pages: 190,
           edition: { id: mockEditionId, pages: 200 },
         },
-        user_book: {
-          id: mockUserBookId,
-          status_id: 3, // Read (Completed)
-        },
+        user_book: { id: mockUserBookId, status_id: 3 },
       }));
-
       client.updateBookStatus = mock.fn(async (userBookId, statusId) => ({
         id: userBookId,
         status_id: statusId,
       }));
-
       client._shouldCreateNewReadingSession = mock.fn(() => ({
         createNew: false,
         isRegression: false,
       }));
-
       client._executeQuery = mock.fn(async () => ({
         update_user_book_read: {
-          user_book_read: {
-            id: mockReadId,
-            progress_pages: mockCurrentProgress,
-          },
+          user_book_read: { id: mockReadId, progress_pages: 195 },
         },
       }));
 
-      // Execute the test
-      await client.updateReadingProgress(
+      const result = await client.updateReadingProgress(
         mockUserBookId,
-        mockCurrentProgress,
-        mockProgressPercentage,
+        195,
+        97.5,
         mockEditionId,
         false,
         '2024-01-01',
       );
 
-      // Verify updateBookStatus was NOT called
-      assert.strictEqual(
-        client.updateBookStatus.mock.calls.length,
-        0,
-        'updateBookStatus should NOT be called for status_id = 3',
-      );
+      assert.strictEqual(client.updateBookStatus.mock.calls.length, 0);
+      assert.strictEqual(result._statusInfo.currentStatusId, 3);
     });
 
     it('should update status for audiobooks with seconds', async () => {
@@ -502,10 +544,10 @@ describe('HardcoverClient - Want to Read Status Update', () => {
       );
     });
 
-    it('should NOT update status for other unknown status IDs (4, 5, etc)', async () => {
+    it('should NOT update status for Ignored (6) or unknown status IDs', async () => {
       const client = new HardcoverClient(mockToken);
 
-      // Mock book with unknown status_id
+      // Ignored is the user's explicit choice; the fork leaves it alone.
       client.getBookCurrentProgress = mock.fn(async () => ({
         has_progress: true,
         latest_read: {
@@ -515,7 +557,7 @@ describe('HardcoverClient - Want to Read Status Update', () => {
         },
         user_book: {
           id: mockUserBookId,
-          status_id: 4, // Unknown status
+          status_id: 6, // Ignored
         },
       }));
 

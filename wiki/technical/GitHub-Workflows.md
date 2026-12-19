@@ -137,6 +137,16 @@ ghcr.io/rohit-purandare/shelfbridge:1
 
 ---
 
+## 🍴 Fork Image (`fork-image.yml`)
+
+Only runs in `NaturallyAsh/ShelfBridge`. On every push to `main` (or a manual
+run from the Actions tab) it runs `npm test`, then builds and pushes
+`ghcr.io/naturallyash/shelfbridge:latest` and `:<commit sha>` for
+`linux/amd64`. The upstream release workflow is disabled in the fork, since
+release-please isn't needed to ship a personal image.
+
+---
+
 ## 🔍 Code Quality
 
 **File:** `.github/workflows/code-quality.yml`  

@@ -1,0 +1,60 @@
+# Fork-only: builds this fork's image to ghcr.io/naturallyash/shelfbridge
+# whenever main changes (or on demand from the Actions tab). Upstream's
+# release.yml publishes through release-please, which a fork doesn't need.
+# The server pulls `latest` like any other container.
+name: Publish fork image
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  # A broken build must never reach `latest`: the server pulls it blindly.
+  test:
+    if: github.repository == 'NaturallyAsh/ShelfBridge'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - run: npm ci
+
+      - run: npm test
+
+  publish:
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          # The minipc is x86_64; add linux/arm64 here if that ever changes.
+          platforms: linux/amd64
+          tags: |
+            ghcr.io/naturallyash/shelfbridge:latest
+            ghcr.io/naturallyash/shelfbridge:${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
