@@ -284,6 +284,96 @@ describe('HardcoverClient - Want to Read Status Update', () => {
       });
     }
 
+    describe('duplicate read Hardcover opens on reopen', () => {
+      const openRead = {
+        id: 100,
+        progress_seconds: 3000,
+        started_at: '2026-11-12',
+        finished_at: null,
+      };
+      const autoRead = {
+        id: 200,
+        progress_seconds: 3000,
+        started_at: '2026-11-12',
+        finished_at: null,
+      };
+
+      // Hardcover state: status flips on updateBookStatus, the transition
+      // opens autoRead, and deleting it brings openRead back as latest.
+      function reopenClient({ before, deleteWorks = true }) {
+        const client = new HardcoverClient(mockToken);
+        let status = 3;
+        let reads = [before];
+        client.getBookCurrentProgress = mock.fn(async () => ({
+          has_progress: reads.length > 0,
+          latest_read: reads[0] ?? null,
+          user_book: { id: mockUserBookId, status_id: status },
+        }));
+        client.updateBookStatus = mock.fn(async (id, statusId) => {
+          status = statusId;
+          reads = [autoRead, ...reads];
+          return { id, status_id: statusId };
+        });
+        client.deleteUserBookRead = mock.fn(async readId => {
+          if (!deleteWorks) return false;
+          reads = reads.filter(r => r.id !== readId);
+          return true;
+        });
+        client._executeQuery = mock.fn(async (_mutation, variables) => ({
+          update_user_book_read: {
+            user_book_read: {
+              id: variables.id,
+              progress: 6,
+              progress_seconds: variables.seconds,
+            },
+          },
+        }));
+        return client;
+      }
+
+      const sync = client =>
+        client.updateReadingProgress(
+          mockUserBookId,
+          3500,
+          6,
+          mockEditionId,
+          true,
+          null,
+        );
+
+      it('removes the new read and keeps writing to the open one', async () => {
+        const client = reopenClient({ before: openRead });
+
+        const result = await sync(client);
+
+        assert.deepStrictEqual(
+          client.deleteUserBookRead.mock.calls.map(c => c.arguments[0]),
+          [autoRead.id],
+        );
+        assert.strictEqual(result.id, openRead.id);
+        assert.strictEqual(result._statusInfo.statusWasUpdated, true);
+      });
+
+      it('still writes progress when the delete fails', async () => {
+        const client = reopenClient({ before: openRead, deleteWorks: false });
+
+        const result = await sync(client);
+
+        assert.strictEqual(client.deleteUserBookRead.mock.calls.length, 1);
+        assert.strictEqual(result.id, autoRead.id);
+      });
+
+      it('keeps the new read when the earlier one was finished', async () => {
+        const finished = { ...openRead, finished_at: '2019-09-17' };
+        const client = reopenClient({ before: finished });
+
+        const result = await sync(client);
+
+        assert.strictEqual(client.deleteUserBookRead.mock.calls.length, 0);
+        assert.strictEqual(result.id, autoRead.id);
+      });
+    });
+
     it('should leave a Read book alone once it is 95% or more done', async () => {
       const client = new HardcoverClient(mockToken);
 

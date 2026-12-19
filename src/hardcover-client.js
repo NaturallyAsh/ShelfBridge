@@ -287,6 +287,8 @@ export class HardcoverClient {
     // Status IDs: 1 Want to Read, 2 Currently Reading, 3 Read, 4 Paused,
     // 5 Did Not Finish, 6 Ignored.
     if (shouldMoveToCurrentlyReading(currentStatusId, progressPercentage)) {
+      const statusBefore = currentStatusId;
+      const readBefore = progressInfo?.latest_read ?? null;
       logger.info(
         `Book status is ${currentStatusId}, updating to "Currently Reading" (status_id: 2)`,
         {
@@ -314,6 +316,39 @@ export class HardcoverClient {
       }
       currentStatusId = 2;
       statusWasUpdated = true;
+
+      // A reopened book (Read/Paused/DNF) usually already has the open read
+      // its progress lives on — the re-read session made on an earlier sync.
+      // Hardcover still opens another read on the move to Currently Reading,
+      // which left two unfinished reads at the same progress (seen Dec 2026
+      // on all three books the fork first moved). Drop the new one and keep
+      // writing to the original, which holds the real start date.
+      if (
+        REOPENED_ON_PROGRESS.has(statusBefore) &&
+        readBefore?.id &&
+        !readBefore.finished_at &&
+        progressInfo.latest_read?.id &&
+        progressInfo.latest_read.id !== readBefore.id &&
+        !progressInfo.latest_read.finished_at
+      ) {
+        const extraReadId = progressInfo.latest_read.id;
+        if (await this.deleteUserBookRead(extraReadId)) {
+          logger.info('Removed the duplicate read Hardcover opened on reopen', {
+            userBookId,
+            keptReadId: readBefore.id,
+            removedReadId: extraReadId,
+          });
+          progressInfo = await this.getBookCurrentProgress(userBookId);
+          if (progressInfo?.latest_read?.id !== readBefore.id) {
+            logger.error('Could not refresh reading progress after cleanup', {
+              userBookId,
+            });
+            return false;
+          }
+        }
+        // If the delete fails, carry on with the new read: a duplicate is
+        // untidy, but skipping the progress write would lose the sync.
+      }
     }
 
     // Enhanced re-reading detection
@@ -828,6 +863,35 @@ export class HardcoverClient {
       return result?.update_user_book?.user_book || false;
     } catch (error) {
       logger.error('Error updating book status:', error.message);
+      return false;
+    }
+  }
+
+  /** Deletes one read. Returns true only when Hardcover confirms it. */
+  async deleteUserBookRead(readId) {
+    const mutation = `
+            mutation deleteUserBookRead($id: Int!) {
+                delete_user_book_read(id: $id) {
+                    error
+                    id
+                }
+            }
+        `;
+
+    try {
+      const result = await this._executeQuery(mutation, {
+        id: safeParseInt(readId, 'readId'),
+      });
+      const deleted = result?.delete_user_book_read;
+      if (deleted?.error || !deleted?.id) {
+        logger.error(
+          `Hardcover did not delete read ${readId}: ${deleted?.error ?? 'no id returned'}`,
+        );
+        return false;
+      }
+      return true;
+    } catch (error) {
+      logger.error('Error deleting reading session:', error.message);
       return false;
     }
   }
