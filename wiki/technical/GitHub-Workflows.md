@@ -145,6 +145,13 @@ run from the Actions tab) it runs `npm test`, then builds and pushes
 `linux/amd64`. The upstream release workflow is disabled in the fork, since
 release-please isn't needed to ship a personal image.
 
+## 👀 Fork Update Watch (`fork-watch.yml`)
+
+Only runs in `NaturallyAsh/ShelfBridge`. Every Monday (or on demand) it
+checks the newest upstream release, and if this fork doesn't contain it yet,
+opens an issue so the owner is emailed. It reports rather than merges,
+because upstream changes can touch the same code as the fork's fixes.
+
 ---
 
 ## 🔍 Code Quality

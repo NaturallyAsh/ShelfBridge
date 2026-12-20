@@ -1,0 +1,45 @@
+# Fork-only: weekly check for a new upstream ShelfBridge release this fork
+# doesn't contain yet, opened as an issue (which emails the owner).
+# Reports rather than merges: upstream changes can touch the same code as
+# the fork's re-read fix, so a merge needs a look and a test run.
+name: Watch for updates
+
+on:
+  schedule:
+    - cron: '30 10 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  watch:
+    if: github.repository == 'NaturallyAsh/ShelfBridge'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Look for a new upstream release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag=$(gh api repos/rohit-purandare/ShelfBridge/releases/latest --jq .tag_name)
+          git fetch -q https://github.com/rohit-purandare/ShelfBridge.git "refs/tags/$tag:refs/tags/upstream-$tag"
+          if git merge-base --is-ancestor "upstream-$tag" HEAD; then
+            echo "Fork already contains $tag"
+            exit 0
+          fi
+
+          title="ShelfBridge $tag is out"
+          if gh issue list --state open --limit 100 --json title --jq '.[].title' | grep -Fxq "$title"; then
+            echo "Already open: $title"
+            exit 0
+          fi
+          gh issue create --title "$title" --body "Upstream released **$tag**, which this fork doesn't have yet: https://github.com/rohit-purandare/ShelfBridge/releases/tag/$tag
+
+          @NaturallyAsh — ask Claude to merge it into the fork."
+          echo "Opened: $title"
